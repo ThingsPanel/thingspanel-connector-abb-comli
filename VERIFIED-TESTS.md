@@ -1,0 +1,2 @@
+# Verification — 2026-12-27
+Go 1.25.5 amd64 Linux SDK v1.1.0. `go test -p=2 -count=1 -v ./...` passed 4 tests: actual transparent TCP COMLI binary register fixture, independent request/binary bit reversal and checksum rejection vectors, SDK health/form and binding lifecycle; standalone build passed. No physical hardware, Docker, signed installation or production ThingsPanel validation. Type 2 read/type 0 response only, no writes or engineering functions.
