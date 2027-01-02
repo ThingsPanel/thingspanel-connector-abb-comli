@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -51,6 +52,7 @@ func TestD7WholeGroupFailureNoPartial(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer l.Close()
+	seen := make(chan []byte, 2)
 	go func() {
 		c, e := l.Accept()
 		if e != nil {
@@ -61,11 +63,13 @@ func TestD7WholeGroupFailureNoPartial(t *testing.T) {
 		if _, e = io.ReadFull(c, req); e != nil {
 			return
 		}
+		seen <- append([]byte(nil), req...)
 		// Reply for register 1, stamp '0', value 42.
 		c.Write(f("0000401002", 0, 42))
 		if _, e = io.ReadFull(c, req); e != nil {
 			return
 		}
+		seen <- append([]byte(nil), req...)
 		// Partial frame then disconnect.
 		c.Write([]byte{2, '0', '0'})
 	}()
@@ -74,6 +78,23 @@ func TestD7WholeGroupFailureNoPartial(t *testing.T) {
 	v, e := Collect(ctx, d7Cfg(l.Addr().(*net.TCPAddr).Port, d7Points()))
 	if e == nil || v != nil {
 		t.Fatalf("partial group accepted: v=%v err=%v", v, e)
+	}
+	// Prove the first reply was accepted and the second request actually
+	// arrived with the exact register-2 frame; otherwise a first-frame
+	// error would also satisfy the error assertion above.
+	var reqs [][]byte
+	for len(reqs) < 2 {
+		select {
+		case r := <-seen:
+			reqs = append(reqs, r)
+		case <-time.After(time.Second):
+			t.Fatalf("second request not proven: count=%d reqs=%q", len(reqs), reqs)
+		}
+	}
+	wantSecond := []byte{2, '0', '1', '1', '2', '4', '0', '2', '0', '0', '2', 3, 0}
+	wantSecond[12] = xor(wantSecond[1:12])
+	if len(reqs) != 2 || !bytes.Equal(reqs[1], wantSecond) {
+		t.Fatalf("second request not proven: count=%d reqs=%q wantSecond=%q", len(reqs), reqs, wantSecond)
 	}
 }
 
