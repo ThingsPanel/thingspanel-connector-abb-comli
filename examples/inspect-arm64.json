@@ -1,0 +1,10 @@
+[
+  {
+    "Id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "Os": "linux",
+    "Architecture": "arm64",
+    "RepoDigests": [
+      "ghcr.io/thingspanel/thingspanel-connector-abb-comli@sha256:9f5ff8c648d989d4fb02b46c5d8fc6f76feea7997814bad04f4dcddf2671beaa"
+    ]
+  }
+]

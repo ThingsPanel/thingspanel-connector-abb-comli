@@ -41,3 +41,5 @@ Read-only master request type 2 and transfer reply type 0 over an already config
 ```
 A collection starts with stamp 0 then alternates 1/2. Receiver's collection time is observed_at. One bindable device per source. All reads must succeed before publishing a snapshot. SDK v1.1.0 lifecycle; no downlink.
 Sources: [ABB AC800M communications, COMLI §5](https://library.e.abb.com/public/6a203d3016146ec6c12578570041d62a/3BSE035982-510_-_en_AC_800M_5.1_Communication_Protocols.pdf), [Sulzer COMLI register manual 81300048 §§1.1–1.2](https://www.sulzer.com/-/media/files/products/pumps-accessories/pump-controllers/product-information/manuals/pcx_register_manual_81300048.ashx?la=en), [COMLI protocol implementation examples](https://orumjensen.dk/produkter/ps4/comliprot.htm). Run go test ./... and go build -buildvcs=false . Local fixture only, not ABB hardware certification.
+
+验收、干净重建与清理见 [docs/acceptance-and-rebuild.md](docs/acceptance-and-rebuild.md)，脱敏配置与 inspect 样本见 `examples/`。
