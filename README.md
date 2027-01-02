@@ -1,5 +1,28 @@
 # ABB COMLI binary register candidate
 
+## 安装前检查
+
+在 [ThingsPanel 资源中心](https://r.thingspanel.cn/marketplace/plugins/device/abb-comli) 核对 **ABB COMLI 1.0.0**。下方检查工具仅适用于该版本的指定镜像。资源中心的镜像索引列出 Linux AMD64 和 ARM64。仓库里的 `device-connector.yaml` 使用 ARM64 示例标签，安装时应以目标环境的签名目录和资源中心固定摘要为准。
+
+本插件只读。先在隔离的设备网络中配置串口转 TCP 网关，确认站号、寄存器范围和网关是否已反转位序。安装后按下方示例添加数据源，替换示例地址，绑定设备并对照已知寄存器值。若没有快照，检查每个测点的读数，任意一个读取失败都会阻止本次整组上报。
+
+如需提前核对本机镜像，可在有 Docker 和 Go 1.22 或更高版本的 Linux 主机进入本仓库根目录。按目标平台设置 `platform`，ARM64 主机改为 `linux/arm64`。拉取步骤需要访问镜像仓库，检查程序只读取标准输入，不启动容器。
+
+```sh
+platform=linux/amd64
+image='ghcr.io/thingspanel/thingspanel-connector-abb-comli@sha256:9f5ff8c648d989d4fb02b46c5d8fc6f76feea7997814bad04f4dcddf2671beaa'
+go build -o ./check-image ./cmd/check-image &&
+docker pull --platform "$platform" "$image" &&
+docker image inspect "$image" | ./check-image "$platform" &&
+echo '本机镜像记录与目标平台和索引摘要匹配'
+```
+
+退出码 0 表示本机记录匹配。非零时暂停安装，核对平台、版本及 `RepoDigests` 中的完整仓库名和索引摘要。如果 Docker 只记录了某个平台的子清单摘要，工具也会拒绝，此时需要核实索引与子清单的对应关系。不要把镜像 ID 或子清单摘要当作索引摘要。检查结果不证明镜像来源、签名、实机连通性或安装成功。
+
+通过当前环境的 ThingsPanel 插件安装入口选择该版本。若安装目录没有该版本，请联系维护者核对签名目录。安装后从服务所在内网检查 `/health`，再按上面的步骤验证设备数据。不要公开 SDK 管理端口。
+
+## Protocol and configuration
+
 Read-only master request type 2 and transfer reply type 0 over an already configured raw serial-to-TCP gateway. Supports standard register numbers 0..3071 (address 0x4000+16*register), one signed or unsigned 16-bit register per request; validates STX/ETX, destination master 00, stamp, frame address, quantity and XOR checksum. For COMLI's unusual binary-bit order, configurable per-byte reversal is provided; the gateway or serial adapter must preserve physical bit order, and you must confirm whether gateway already reverses binary bytes. No writes, extended registers, IO events, scans, serial configuration, alarm acknowledgments or other operations. No transport authentication; use an approved isolated network.
 
 ```json
