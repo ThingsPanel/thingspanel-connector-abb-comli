@@ -1,0 +1,94 @@
+name: Connector delivery verification
+on:
+  push:
+    branches: [ci/verify-connector-delivery]
+permissions: {}
+env:
+  CANDIDATE: 31db9c09ee0a037a5d1d4a731551141a5f966fb4
+  PLUGIN: abb-comli
+  VERSION: '1.0.0'
+  IMAGE: ghcr.io/thingspanel/thingspanel-connector-abb-comli@sha256:9f5ff8c648d989d4fb02b46c5d8fc6f76feea7997814bad04f4dcddf2671beaa
+  SOURCE: 5ba77df31d257d2e3b963f9859712284158e69c0
+  INSTALLER: 3ed69582efddb7089239df49bca486306d959717
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Fetch only the reviewed public candidate
+        run: |
+          git init -q .
+          git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" refs/pull/1/head
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout --detach FETCH_HEAD
+      - name: Test source and build offline verifier
+        run: |
+          bash examples/smoke.sh
+          for arch in amd64 arm64; do
+            GOOS=linux GOARCH=$arch go build -mod=readonly -o "$RUNNER_TEMP/check-$arch" ./cmd/check-image
+          done
+      - name: Check the published image by digest
+        run: |
+          docker pull --platform linux/amd64 "$IMAGE"
+          test "$(docker image inspect "$IMAGE" --format '{{.Id}}')" = sha256:4d51c5587a9e2069350c6cbe06eb5ea203b0499d5ca32ec26e22eba3f652b72c
+          docker image inspect "$IMAGE" | "$RUNNER_TEMP/check-amd64" linux/amd64
+  catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require signed, current and source-matched installer entries
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/ThingsPanel/thingspanel-installer/$INSTALLER/plugins/connectors"
+          cat > root.pem <<'ROOT'
+          -----BEGIN PUBLIC KEY-----
+          MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEx5sN5wE3uKMeQNg/GfwdgdECr3Dl
+          HwERLCSb0Ng2n3l4djp5nlaxGQdYZFcwGZJ0UhdPyohfgnwpGnu6eZKicw==
+          -----END PUBLIC KEY-----
+          ROOT
+          echo "2e6b4e5f748a6145ebadf228471da257c578cff498fb0a6ea7b899eed1aeb7f3  root.pem" | sha256sum -c -
+          failed=0
+          for arch in amd64 arm64; do
+            config=sha256:4d51c5587a9e2069350c6cbe06eb5ea203b0499d5ca32ec26e22eba3f652b72c
+            if [ "$arch" = arm64 ]; then config=sha256:6fdfd97eb895eee1a08823a537efca7e29077e9179eb53cb55c38764ce2ef123; fi
+            for suffix in '' -containerd; do
+              file="catalog-linux-$arch$suffix.json"
+              for part in "$file" "$file.sig"; do
+                curl --retry 2 --max-time 20 -fsS "$base/$part" -o "$part"
+              done
+              openssl dgst -sha256 -verify root.pem -signature "$file.sig" "$file"
+              if ! jq -e --arg id "$PLUGIN" --arg v "$VERSION" --arg src "$SOURCE" --arg cfg "$config" --arg platform "linux/$arch" '
+                .schema=="thingspanel.plugin-catalog.v1" and .expires_at>now and .target_platform==$platform and
+                ([.plugins[] | select(.id==$id)] | length==1 and
+                  .[0].version==$v and .[0].image_id==$cfg and .[0].source_commit==$src and .[0].image_platform==$platform)' "$file"; then
+                echo "::error::$file lacks a valid matching entry for $PLUGIN $VERSION"
+                failed=1
+              fi
+            done
+          done
+          exit "$failed"
+  report:
+    if: always()
+    needs: [candidate, catalog]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      statuses: write
+      pull-requests: read
+    steps:
+      - name: Attach independent results to the exact pull request commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ needs.candidate.result }}
+          CATALOG: ${{ needs.catalog.result }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/1" --jq '.head.sha')" = "$CANDIDATE"
+          for check in source-and-image signed-catalog; do
+            result=$BUILD
+            if [ "$check" = signed-catalog ]; then result=$CATALOG; fi
+            state=failure
+            if [ "$result" = success ]; then state=success; fi
+            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$CANDIDATE" \
+              -f state="$state" -f context="delivery/$check" -f description="$check: $result" \
+              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+          done
