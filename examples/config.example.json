@@ -1,0 +1,14 @@
+{
+  "source_id": "comli-line",
+  "host": "192.0.2.10",
+  "port": 2000,
+  "station": 1,
+  "binary_bit_order": "msb_transparent",
+  "points": [
+    {
+      "name": "counter",
+      "type": "UINT16",
+      "register": 1
+    }
+  ]
+}
