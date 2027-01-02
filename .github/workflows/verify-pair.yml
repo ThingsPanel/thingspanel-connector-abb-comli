@@ -1,0 +1,73 @@
+name: Review two unsigned connector additions
+on:
+  push:
+    branches: [ci/verify-connector-pair]
+permissions: {}
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    env:
+      ARCH: ${{ matrix.arch }}
+      INSTALLER: 3ed69582efddb7089239df49bca486306d959717
+    steps:
+      - name: Check public candidate tools and signed baseline
+        run: |
+          set -euo pipefail
+          git init -q .
+          git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git show "$GITHUB_SHA:.github/verification/candidate_check.py" > candidate_check.py
+          python3 -IB candidate_check.py --self-test
+          base="https://raw.githubusercontent.com/ThingsPanel/thingspanel-installer/$INSTALLER/plugins/connectors"
+          cat > root.pem <<'ROOT'
+          -----BEGIN PUBLIC KEY-----
+          MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEx5sN5wE3uKMeQNg/GfwdgdECr3Dl
+          HwERLCSb0Ng2n3l4djp5nlaxGQdYZFcwGZJ0UhdPyohfgnwpGnu6eZKicw==
+          -----END PUBLIC KEY-----
+          ROOT
+          echo "2e6b4e5f748a6145ebadf228471da257c578cff498fb0a6ea7b899eed1aeb7f3  root.pem" | sha256sum -c -
+          for suffix in '' -containerd; do
+            file="catalog-linux-$ARCH$suffix.json"
+            for part in "$file" "$file.sig"; do
+              curl --retry 2 --max-time 20 -fsS "$base/$part" -o "$part"
+            done
+            openssl dgst -sha256 -verify root.pem -signature "$file.sig" "$file"
+            jq -e --arg platform "linux/$ARCH" '.expires_at>now and .target_platform==$platform and (.plugins|length)==100' "$file"
+          done
+      - name: Derive unsigned entries from pinned single-platform archives
+        run: |
+          set -euo pipefail
+          prepare(){
+            local plugin=$1 version=$2 source=$3 manifest=$4 cfg=$5
+            local repo="ThingsPanel/thingspanel-connector-$plugin"
+            curl --retry 2 --max-time 30 -fsS "https://raw.githubusercontent.com/$repo/$source/plugin-catalog-entry.example.json" -o "$plugin.json"
+            docker pull --platform "linux/$ARCH" "ghcr.io/thingspanel/thingspanel-connector-$plugin@$manifest"
+            docker tag "$cfg" "$plugin:$version-$ARCH"
+            docker save -o "$plugin.tar" "$plugin:$version-$ARCH"
+            for store in classic containerd; do
+              python3 -IB candidate_check.py --plugin "$plugin" --version "$version" --arch "$ARCH" --store "$store" --commit "$source" --archive "$plugin.tar" --template "$plugin.json" | tee "$plugin-$store.json"
+            done
+          }
+          case "$ARCH" in
+            amd64)
+              prepare abb-comli 1.0.0 5ba77df31d257d2e3b963f9859712284158e69c0 sha256:9b487a4d188f3674c6e5349f27b5d928308b9545a818e348384684f81bb4362d sha256:4d51c5587a9e2069350c6cbe06eb5ea203b0499d5ca32ec26e22eba3f652b72c
+              prepare actility-thingpark 0.1.0 d95666c074485a1887587ad37bdb91220e04e428 sha256:649bc65e75c6d237d2913f0c7078322be629c7f3e835f4921fcbacd91e4d26b7 sha256:a55c42a338a1863670504e221766c9d45f64b7966874ab3ee9c8e60e840aa896
+              ;;
+            arm64)
+              prepare abb-comli 1.0.0 5ba77df31d257d2e3b963f9859712284158e69c0 sha256:ad01a684100fff9bee0f31b63e9ac8489b06696af885ee802e1f3aea719a3531 sha256:6fdfd97eb895eee1a08823a537efca7e29077e9179eb53cb55c38764ce2ef123
+              prepare actility-thingpark 0.1.0 d95666c074485a1887587ad37bdb91220e04e428 sha256:853ce64a939e00d49345cb8cf4971b6681b5bcc8bd3427e2e3f426d16d359b09 sha256:fde5623a467cce253bc36aa3a66c835048f49e104d17299a2ab16143c0d309bf
+              ;;
+          esac
+      - name: Require both entries and unchanged baseline
+        run: |
+          set -euo pipefail
+          for store in classic containerd; do
+            suffix=""
+            if [ "$store" = containerd ]; then suffix="-containerd"; fi
+            file="catalog-linux-$ARCH$suffix.json"
+            python3 -IB candidate_check.py --both "abb-comli-$store.json" "actility-thingpark-$store.json" --catalog "$file" --arch "$ARCH" --store "$store"
+          done
