@@ -9,6 +9,14 @@ import (
 
 const digest = "ghcr.io/thingspanel/thingspanel-connector-abb-comli@sha256:9f5ff8c648d989d4fb02b46c5d8fc6f76feea7997814bad04f4dcddf2671beaa"
 
+// Real per-platform child manifest digests of the fixed index above,
+// verified against the public GHCR manifest list. A child digest alone
+// must not satisfy the check, which requires the index reference.
+const (
+	amd64ChildDigest = "ghcr.io/thingspanel/thingspanel-connector-abb-comli@sha256:9b487a4d188f3674c6e5349f27b5d928308b9545a818e348384684f81bb4362d"
+	arm64ChildDigest = "ghcr.io/thingspanel/thingspanel-connector-abb-comli@sha256:ad01a684100fff9bee0f31b63e9ac8489b06696af885ee802e1f3aea719a3531"
+)
+
 func inspect(osName, arch, repoDigests string) string {
 	return fmt.Sprintf(`[{"Id":"sha256:abc","Os":%q,"Architecture":%q,"RepoDigests":%s,"Config":{"Labels":{"x":"y"}},"Size":123}]`,
 		osName, arch, repoDigests)
@@ -76,6 +84,14 @@ func TestRun(t *testing.T) {
 		{"tag instead of digest", []string{"linux/amd64"},
 			inspect("linux", "amd64",
 				`["ghcr.io/thingspanel/thingspanel-connector-abb-comli:1.0.0"]`), 1},
+		{"amd64 child digest only", []string{"linux/amd64"},
+			inspect("linux", "amd64", `["`+amd64ChildDigest+`"]`), 1},
+		{"arm64 child digest only", []string{"linux/arm64"},
+			inspect("linux", "arm64", `["`+arm64ChildDigest+`"]`), 1},
+		{"id equals index digest only", []string{"linux/amd64"},
+			`[{"Id":"sha256:9f5ff8c648d989d4fb02b46c5d8fc6f76feea7997814bad04f4dcddf2671beaa","Os":"linux","Architecture":"amd64","RepoDigests":[]}]`, 1},
+		{"digest then null element", []string{"linux/amd64"},
+			inspect("linux", "amd64", `["`+digest+`",null]`), 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
